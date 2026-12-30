@@ -43,6 +43,8 @@ try {
     join(out, 'dossier.json'),
     buildDossier(out, caps),
   );
+  const shotCount = readdirSync(join(out, 'screenshots')).filter((name) => !name.startsWith('.')).length;
+  console.log(`Curling Clash: dossier.json written to ${out} (${shotCount} screenshot${shotCount === 1 ? '' : 's'})`);
 } catch (err) {
   if (!(err instanceof DossierError)) throw err;
   // buildDossier stops at its first refusal; print every one, each path with the cap it is over, and exit 1. The
