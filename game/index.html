@@ -21,32 +21,85 @@ button{border:0;border-radius:12px;padding:12px;font-size:15px;font-weight:700;c
 #sweep{background:linear-gradient(180deg,#4cc9f0,#4361ee);color:#fff}
 button:disabled{opacity:.45;cursor:default}
 #help{font-size:12.5px;line-height:1.55;color:#b9d6f2;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:9px 12px;margin-top:10px}
+#energyWrap{margin-top:8px}#energyLabel{font-size:12px;color:#ffe29a;margin-bottom:3px}
+#energyBar{height:12px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden;border:1px solid rgba(255,255,255,.2)}
+#energyFill{height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,#38b6ff,#7c4dff,#ffd166);transition:width .35s}
+#energyFill.full{animation:pulse .5s infinite alternate}@keyframes pulse{from{filter:brightness(1)}to{filter:brightness(1.8)}}
+@media(min-width:900px){header{max-width:1020px;margin:0 auto}
+#wrap{max-width:1020px;display:grid;grid-template-columns:540px 1fr;column-gap:18px;align-items:start}
+canvas{grid-row:1/7}#energyWrap{margin-top:14px}#msg{text-align:left;font-size:16px}
+#controls{grid-template-columns:1fr}#help{font-size:14px;line-height:1.7}h1{font-size:26px}}
 </style></head><body>
 <header><h1>🥌 Curling <span>Clash</span></h1>
-<div id="hud"><span class="pill">You <b id="ps">0</b></span><span class="pill">Rival <b class="opp" id="os">0</b></span><span class="pill" id="endPill">End 1/2</span><span class="pill" id="stonePill">Stone 1/8</span></div></header>
+<div id="hud"><span class="pill">You <b id="ps">0</b></span><span class="pill">Rival <b class="opp" id="os">0</b></span><span class="pill" id="endPill">End 1/2</span><span class="pill" id="stonePill">Stone 1/8</span><span class="pill" id="hammerPill">🔨 Hammer: Rival</span></div></header>
 <div id="wrap">
 <canvas id="c" width="480" height="720"></canvas>
+<div id="energyWrap"><div id="energyLabel">⚡ Energy 0%</div><div id="energyBar"><div id="energyFill"></div></div></div>
+<div id="cards" style="display:none;gap:8px;margin-top:8px"></div>
 <div id="msg">Drag on the ice to aim — pull back for power, release to throw.</div>
 <div id="controls">
-<div><label>Curl (spin) <span id="curlVal">0</span></label><input id="curl" type="range" min="-100" max="100" value="25"></div>
+<div><label>Curl (spin) <span id="curlVal">12</span></label><input id="curl" type="range" min="-100" max="100" value="12"></div>
 <div><label>Start position</label><input id="startX" type="range" min="-70" max="70" value="0"></div>
 <button id="throw">Throw stone</button>
 <button id="sweep" disabled>🧹 Sweep! (hold)</button>
 </div>
-<div id="help"><b>How to play:</b> 2 ends, 4 stones each per end, alternating with the rival. Drag to aim (arrow = direction &amp; power) or set spin/position and tap Throw. While your stone slides, <b>hold Sweep</b> to make it travel farther and curl less. Closest stone to the button scores 1 point per stone closer than the rival's best. Knock rival stones out — takeouts count!</div>
+<div id="help"><b>Goal:</b> closest stone to the center scores. Drag down on the ice &amp; release to throw (dashed line = predicted path). Hold <b>Sweep</b> while it slides to stretch it farther.<br><b>Ultimates ⚡:</b> 🐉 bullseye · ❄️ 2 takeouts · 🌌 sweep-charge full · 🔥 score while trailing. Fill energy for a glowing dragon stone!<br><b>Fusion:</b> 🃏 pick a card between ends · 🎵 sweep on the beat = double charge · ✨ rifts speed up, 🧊 slush slows down. Rival can trigger ultimates too!</div>
 </div>
 <script>
 const cv=document.getElementById('c'),ctx=cv.getContext('2d');
 const W=480,H=720,HOUSE={x:240,y:150},R=17; // stone radius
-let stones=[],moving=false,turn='player',endNum=1,thrownInEnd=0,scores={player:0,opp:0},aim=null,sweeping=false,gameOver=false,lastScorer='';
+let stones=[],moving=false,turn='player',endNum=1,thrownInEnd=0,scores={player:0,opp:0},aim=null,sweeping=false,gameOver=false,lastScorer='',brushTrail=[];
+let hammer='opp'; // team with last stone; non-scorer gets it next end
+let energy=0,combo=0,ultUntil=0,particles=[],snowflakes=[],shake=0,ultStone=null;
+let sweepCharge=0,takeouts={player:0,opp:0},ultBanner='',ultBannerUntil=0,flameNext={player:false,opp:false};
+// Living Ice: each end the sheet grows aurora rifts (fast) and slush patches (slow) — read the ice, use it.
+let iceZones=[];
+function newIce(){iceZones=[];for(const kind of['rift','rift','slush','slush']){let z,tries=0;
+  do{z={x:70+Math.random()*340,y:300+Math.random()*250,r:20+Math.random()*14,kind};tries++}
+  while(tries<20&&iceZones.some(o=>Math.hypot(o.x-z.x,o.y-z.y)<o.r+z.r+14));iceZones.push(z)}}
+newIce();
+// Roguelike card draft + rhythm sweeping + fighting combo, fused into curling rules.
+let buffs={power:1,energyGain:1,sweep:1},comboHits=0,beatT=0;
+const CARDS=[
+ {icon:'🐲',name:'Dragon Blood',desc:'+50% energy gain',apply:()=>buffs.energyGain*=1.5},
+ {icon:'🧹',name:'Turbo Broom',desc:'Sweeping 60% stronger',apply:()=>buffs.sweep*=1.6},
+ {icon:'💪',name:'Heavy Stone',desc:'Throws 12% faster, bigger knockback',apply:()=>buffs.power*=1.12},
+ {icon:'❄️',name:'Frost Armor',desc:'Gain 60 energy now',apply:()=>gainEnergy(60,'card!')},
+ {icon:'🎯',name:'Deadeye',desc:'Precision energy doubled',apply:()=>buffs.energyGain*=2}];
+function draftCards(done){const box=$('cards');box.style.display='grid';box.style.gridTemplateColumns='1fr 1fr 1fr';
+  const picks=[...CARDS].sort(()=>Math.random()-.5).slice(0,3);msg('🃏 Pick a card for the next end!');
+  box.innerHTML='';for(const c of picks){const b=document.createElement('button');
+    b.style.cssText='background:linear-gradient(160deg,#1d3557,#457b9d);color:#fff;font-size:13px;line-height:1.4';
+    b.innerHTML=c.icon+'<br><b>'+c.name+'</b><br>'+c.desc;
+    b.onclick=()=>{c.apply();box.style.display='none';msg('🃏 '+c.name+' equipped!');beep(990,.2,.07);done()};box.appendChild(b)}}
+const ULTS={
+ dragon:{name:'🐉 ICE DRAGON!',colors:['#7fd4ff','#ffffff','#38b6ff']},
+ blizzard:{name:'❄️ BLIZZARD!',colors:['#ffffff','#bde0fe','#4361ee']},
+ aurora:{name:'🌌 AURORA BOOST!',colors:['#80ffdb','#7c4dff','#ffd166']},
+ flame:{name:'🔥 FLAME-ICE COMEBACK!',colors:['#ff8500','#ffd166','#e63946']}};
+function triggerUlt(kind,who,x,y){const u=ULTS[kind];ultBanner=u.name+' '+(who==='player'?'You':'Rival');ultBannerUntil=performance.now()+2600;shake=14;
+  burst(x||HOUSE.x,y||HOUSE.y,kind==='blizzard'?160:110,u.colors);
+  if(kind==='blizzard'){for(let i=0;i<140;i++)snowflakes.push({x:Math.random()*W,y:-10-Math.random()*200,vx:-2-Math.random()*3,vy:2+Math.random()*4,r:1+Math.random()*3});
+    for(const s of stones)if(s.live&&s.who!==who){s.vx+=(s.x-HOUSE.x)/28;s.vy+=(s.y-HOUSE.y)/28}}
+  if(kind==='flame')flameNext[who]=true;
+  beep(kind==='flame'?220:660,.35,.09,'sawtooth');setTimeout(()=>beep(990,.3,.07),160);
+  msg(u.name+' triggered by '+(who==='player'?'you':'the rival')+'!')}
+function gainEnergy(n,why){if(ultStone||n<=0)return;energy=Math.min(100,energy+n*(typeof buffs!=='undefined'?buffs.energyGain:1));combo++;
+  const f=$('energyFill');f.style.width=energy+'%';f.className=energy>=100?'full':'';
+  $('energyLabel').textContent=energy>=100?'⚡ ULTIMATE READY — next throw unleashes the Ice Dragon!':'⚡ Energy '+energy+'%'+(why?'  +'+n+' '+why:'');
+  if(energy>=100){beep(880,.25,.08);setTimeout(()=>beep(1320,.3,.08),140)}}
+function burst(x,y,n,colors){for(let i=0;i<n;i++){const a=Math.random()*6.28,v=1+Math.random()*4;
+  particles.push({x,y,vx:Math.cos(a)*v,vy:Math.sin(a)*v-1,life:40+Math.random()*40,c:colors[i%colors.length],r:2+Math.random()*3})}}
 const $=id=>document.getElementById(id);
 let AC=null;function beep(f,d=.07,g=.05,type='sine'){try{AC=AC||new(window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),gn=AC.createGain();o.type=type;o.frequency.value=f;gn.gain.setValueAtTime(g,AC.currentTime);gn.gain.exponentialRampToValueAtTime(.0001,AC.currentTime+d);o.connect(gn).connect(AC.destination);o.start();o.stop(AC.currentTime+d)}catch(e){}}
 function msg(t){$('msg').textContent=t}
-function hud(){$('ps').textContent=scores.player;$('os').textContent=scores.opp;$('endPill').textContent='End '+Math.min(endNum,2)+'/2';$('stonePill').textContent='Stone '+Math.min(thrownInEnd+1,8)+'/8'}
-function resetEnd(){stones=[];thrownInEnd=0;turn=(endNum%2===1)?'player':'opp';hud();nextTurn()}
+function hud(){$('ps').textContent=scores.player;$('os').textContent=scores.opp;$('endPill').textContent='End '+Math.min(endNum,2)+'/2';$('stonePill').textContent='Stone '+Math.min(thrownInEnd+1,8)+'/8';$('hammerPill').textContent='🔨 Hammer: '+(hammer==='opp'?'Rival':'You')}
+function resetEnd(){stones=[];thrownInEnd=0;brushTrail=[];newIce();turn=(hammer==='opp')?'player':'opp';hud();nextTurn()}
 function spawn(who){const sx=HOUSE.x+(who==='player'?+$('startX').value:(Math.random()*60-30));return{x:sx,y:640,vx:0,vy:0,who,spin:who==='player'?+$('curl').value/100:(Math.random()*1.2-.6),live:true,rest:false}}
 function throwStone(who,angle,power){
-  const s=spawn(who);const sp=power; // px/frame-ish scaled in step
+  const s=spawn(who);let sp=power*(who==='player'?buffs.power:1); // px/frame-ish scaled in step
+  if(who==='player'&&energy>=100){energy=0;$('energyFill').style.width='0%';$('energyFill').className='';sp*=1.18;s.glow=true;ultStone=s;triggerUlt('dragon',who,s.x,s.y)}
+  if(flameNext[who]){flameNext[who]=false;s.flame=true;s.glow=true;sp*=1.12}
   s.vx=Math.sin(angle)*sp;s.vy=-Math.cos(angle)*sp;stones.push(s);moving=true;thrownInEnd++;
   $('throw').disabled=true;$('sweep').disabled=(who!=='player');beep(320,.08,.04,'triangle');hud();
 }
@@ -67,27 +120,47 @@ function aiThrow(){
 }
 function dist(a,b){return Math.hypot(a.x-b.x,a.y-b.y)}
 function step(){
+  // sweep charging lives in fixed-timestep physics, not draw(): same rate on every screen
+  const mv0=stones[stones.length-1];
+  if(sweeping&&moving&&mv0&&mv0.who==='player'){
+    const onBeat=Math.abs((performance.now()%600)-300)<110;
+    sweepCharge+=onBeat?1.1:0.45;gainEnergy(onBeat?0.28:0.1,onBeat?'🎵 on-beat sweep!':'sweeping');
+    if(sweepCharge>=100){sweepCharge=0;mv0.vx*=1.3;mv0.vy*=1.3;mv0.glow=true;triggerUlt('aurora','player',mv0.x,mv0.y)}}
   let anyMoving=false;
-  for(const s of stones){if(!s.live)continue;const sp=Math.hypot(s.vx,s.vy);if(sp<.02){s.vx=s.vy=0;continue}
+  for(const s of stones){if(!s.live)continue;
+    if(s.glow&&moving)burst(s.x,s.y+R,2,s.flame?ULTS.flame.colors:ULTS.dragon.colors);
+    const sp=Math.hypot(s.vx,s.vy);if(sp<.09){s.vx=s.vy=0;continue}
     anyMoving=true;
     // curl: lateral acceleration perpendicular to velocity, grows as stone slows
     const curlK=s.spin*0.003*(1.6-Math.min(sp,7)/7)*(sweeping&&s.who==='player'?.35:1);
     const px=-s.vy/sp,py=s.vx/sp;s.vx+=px*curlK*sp;s.vy+=py*curlK*sp;
     // friction
-    const fr=(sweeping&&s.who==='player')?0.988:0.9835;
+    let fr=(sweeping&&s.who==='player')?(0.988+(buffs.sweep-1)*0.006):0.9835;
+    for(const z of iceZones)if(Math.hypot(s.x-z.x,s.y-z.y)<z.r){fr=z.kind==='rift'?0.997:0.962;
+      if(Math.random()<.3)burst(s.x,s.y,1,z.kind==='rift'?ULTS.aurora.colors:['#ffffff'])}
     s.vx*=fr;s.vy*=fr;s.x+=s.vx;s.y+=s.vy;
-    if(s.x<R||s.x>W-R||s.y<8||s.y>H-4){if(s.y>560&&sp>1){/*still in play near hack*/}else if(s.x<R-6||s.x>W-R+6||s.y<2){s.live=false;msg((s.who==='player'?'Your':'Rival')+' stone is out of play!')}}
+    if(s.x<R||s.x>W-R||s.y<8||s.y>H-4){if(s.y>560&&sp>1){/*still in play near hack*/}else if(s.x<R-6||s.x>W-R+6||s.y<2){s.live=false;msg((s.who==='player'?'Your':'Rival')+' stone is out of play!');
+      const scorer=s.who==='player'?'opp':'player';takeouts[scorer]++;gainEnergy(scorer==='player'?30:0,'takeout!');
+      if(takeouts[scorer]>=2){takeouts[scorer]=0;triggerUlt('blizzard',scorer,s.x,s.y)}}}
   }
   // collisions (equal mass elastic)
   for(let i=0;i<stones.length;i++)for(let j=i+1;j<stones.length;j++){const a=stones[i],b=stones[j];if(!a.live||!b.live)continue;
     const dx=b.x-a.x,dy=b.y-a.y,d=Math.hypot(dx,dy);
     if(d>0&&d<2*R){const nx=dx/d,ny=dy/d,overlap=(2*R-d)/2;a.x-=nx*overlap;a.y-=ny*overlap;b.x+=nx*overlap;b.y+=ny*overlap;
       const p=(a.vx-b.vx)*nx+(a.vy-b.vy)*ny;
-      if(p>0){a.vx-=p*nx;a.vy-=p*ny;b.vx+=p*nx;b.vy+=p*ny;beep(180+Math.min(p,4)*60,.06,.07,'square');}}
+      if(p>0){const kb=(a.flame||b.flame)?1.9:1;a.vx-=p*nx*(b.flame?kb:1);a.vy-=p*ny*(b.flame?kb:1);b.vx+=p*nx*(a.flame?kb:1);b.vy+=p*ny*(a.flame?kb:1);
+        burst((a.x+b.x)/2,(a.y+b.y)/2,(a.flame||b.flame)?42:14,(a.flame||b.flame)?ULTS.flame.colors:['#ffffff','#7fd4ff']);
+        if(p>2.2)slowUntil=performance.now()+420; // big-hit slow motion
+        if(a.who!==b.who&&(a===stones[stones.length-1]||b===stones[stones.length-1])&&stones[stones.length-1].who==='player'){comboHits++;gainEnergy(8+comboHits*4,comboHits+'-hit combo!');if(comboHits>=3){ultBanner='🥊 '+comboHits+'-HIT COMBO!';ultBannerUntil=performance.now()+1600}}beep(180+Math.min(p,4)*60,.06,.07,'square');}}
   }
   if(moving&&!anyMoving){moving=false;$('sweep').disabled=true;sweeping=false;setTimeout(afterStone,450)}
 }
 function afterStone(){
+  ultStone=null; // dragon stone spent: energy can charge again
+  const last=stones[stones.length-1];
+  if(last&&last.live&&last.y>HOUSE.y+118+R){last.live=false;msg('Too short — stone must cross the red hog line!')}
+  if(last&&last.live&&dist(last,HOUSE)<=26){triggerUlt('dragon',last.who,last.x,last.y);gainEnergy(last.who==='player'?40:0,'bullseye!')}
+  else if(last&&last.live&&dist(last,HOUSE)<=60)gainEnergy(last.who==='player'?20:0,'precision!');
   if(thrownInEnd>=8){scoreEnd();return}
   turn=(turn==='player')?'opp':'player';nextTurn();
 }
@@ -104,19 +177,25 @@ function scoreEnd(){
   let pts=0,who=null;
   if(p.length&&(!o.length||p[0]<o[0])){who='player';pts=p.filter(d=>!o.length||d<o[0]).length}
   else if(o.length&&(!p.length||o[0]<p[0])){who='opp';pts=o.filter(d=>!p.length||d<p[0]).length}
-  if(who){scores[who]+=pts;lastScorer=who}
+  const trailing=who==='player'?scores.opp-scores.player:scores.player-scores.opp;
+  if(who){scores[who]+=pts;lastScorer=who;hammer=(who==='player')?'opp':'player';if(trailing>=2)triggerUlt('flame',who,HOUSE.x,HOUSE.y)}
   hud();
   const label=who?(who==='player'?'You score '+pts+'! 🎉':'Rival scores '+pts+'.'):'Blank end — no score.';
   if(endNum>=2){gameOver=true;const win=scores.player>scores.opp?'🏆 You win the match!':scores.player<scores.opp?'Rival wins the match. Rematch?':'🤝 Tied match!';
     msg(label+'  Final: You '+scores.player+' — '+scores.opp+' Rival. '+win);
     $('throw').disabled=false;$('throw').textContent='↻ Play again';beep(660,.15,.06);setTimeout(()=>beep(880,.2,.06),160);return}
-  msg(label+' End '+(endNum+1)+' starts…');endNum++;setTimeout(resetEnd,2200);
+  msg(label+' End '+(endNum+1)+' starts…');endNum++;comboHits=0;setTimeout(()=>draftCards(resetEnd),1600);
 }
 function draw(){
   // ice
   const g=ctx.createLinearGradient(0,0,0,H);g.addColorStop(0,'#eef9ff');g.addColorStop(1,'#cfeaf8');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
   ctx.strokeStyle='rgba(70,140,190,.18)';ctx.lineWidth=1;
   for(let y=40;y<H;y+=44){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+  // living-ice zones: aurora rifts (fast, glowing) and slush patches (slow, matte)
+  for(const z of iceZones){ctx.beginPath();ctx.arc(z.x,z.y,z.r,0,7);
+    ctx.fillStyle=z.kind==='rift'?'rgba(128,255,219,.20)':'rgba(255,255,255,.45)';ctx.fill();
+    ctx.strokeStyle=z.kind==='rift'?'rgba(124,77,255,.65)':'rgba(140,170,200,.8)';ctx.lineWidth=2;ctx.stroke();
+    ctx.font='15px system-ui';ctx.fillText(z.kind==='rift'?'✨':'🧊',z.x-8,z.y+5)}
   // house rings
   const rings=[[118,'#2f7fd0'],[84,'#ffffff'],[50,'#e63946'],[18,'#ffffff']];
   for(const[r,c]of rings){ctx.beginPath();ctx.arc(HOUSE.x,HOUSE.y,r,0,7);ctx.fillStyle=c;ctx.fill();ctx.strokeStyle='rgba(20,60,100,.35)';ctx.stroke()}
@@ -135,20 +214,36 @@ function draw(){
     for(let i=0;i<220;i++){const sp=Math.hypot(vx,vy);if(sp<.25)break;const ck=(+$('curl').value/100)*0.003*(1.6-Math.min(sp,7)/7);vx+=(-vy/sp)*ck*sp;vy+=(vx/sp)*ck*sp;vx*=.9835;vy*=.9835;x+=vx;y+=vy;if(i%4===0)ctx.lineTo(x,y)}
     ctx.stroke();ctx.setLineDash([]);
     ctx.beginPath();ctx.arc(x,y,7,0,7);ctx.fillStyle='rgba(244,162,97,.85)';ctx.fill();
+    const pct=Math.round((aim.power-5)/4.6*100);ctx.font='bold 15px system-ui';ctx.fillStyle='#123a66';
+    ctx.fillText('Power '+pct+'%'+(pct>72?' — takeout weight!':pct>42?' — draw weight':' — guard weight'),sx-62,sy-26);
   }
   // stones (shadow, body, handle)
   for(const s of stones){if(!s.live)continue;
+    if(s.glow){ctx.beginPath();ctx.arc(s.x,s.y,R+9+Math.sin(performance.now()/90)*3,0,7);ctx.fillStyle=s.flame?'rgba(255,133,0,.45)':'rgba(127,212,255,.45)';ctx.fill()}
     ctx.beginPath();ctx.ellipse(s.x+3,s.y+5,R,R*.92,0,0,7);ctx.fillStyle='rgba(20,50,80,.25)';ctx.fill();
     const rg=ctx.createRadialGradient(s.x-6,s.y-7,3,s.x,s.y,R);rg.addColorStop(0,'#ffffff');rg.addColorStop(.55,'#cfd8e3');rg.addColorStop(1,'#8fa3b8');
     ctx.beginPath();ctx.arc(s.x,s.y,R,0,7);ctx.fillStyle=rg;ctx.fill();ctx.strokeStyle='#5b7186';ctx.lineWidth=1.5;ctx.stroke();
     ctx.beginPath();ctx.arc(s.x,s.y,R*.58,0,7);ctx.fillStyle=s.who==='player'?'#f4a261':'#e63946';ctx.fill();
     ctx.strokeStyle='rgba(0,0,0,.25)';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(s.x-8,s.y);ctx.lineTo(s.x+8,s.y);ctx.stroke();
   }
+  const beat=1-((performance.now()%600)/600);ctx.beginPath();ctx.arc(W-42,54,10+beat*16,0,7);ctx.strokeStyle='rgba(255,209,102,'+(0.25+beat*0.6)+')';ctx.lineWidth=3;ctx.stroke();ctx.font='16px system-ui';ctx.fillText('🎵',W-50,60);
+  // brush trail left on the ice while sweeping
+  if(brushTrail.length>1){ctx.strokeStyle='rgba(67,97,238,.45)';ctx.lineWidth=10;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(brushTrail[0].x,brushTrail[0].y);for(const p of brushTrail)ctx.lineTo(p.x,p.y);ctx.stroke()}
   // sweeping effect
   const mv=stones[stones.length-1];
-  if(sweeping&&mv&&moving){ctx.font='26px system-ui';ctx.fillText('🧹',mv.x+14,mv.y+8)}
+  if(sweeping&&mv&&moving){brushTrail.push({x:mv.x,y:mv.y+22});if(brushTrail.length>90)brushTrail.shift();ctx.font='26px system-ui';ctx.fillText('🧹',mv.x+14,mv.y+8);
 }
-let lastT=0,acc=0;function loop(t){if(lastT){acc+=Math.min(t-lastT,100);while(acc>=16.7){step();acc-=16.7}}lastT=t;draw()}
+  // particles, blizzard snow, ultimate banner
+  particles=particles.filter(p=>p.life>0);for(const p of particles){p.x+=p.vx;p.y+=p.vy;p.vy+=.05;p.life--;
+    ctx.globalAlpha=Math.min(1,p.life/30);ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fillStyle=p.c;ctx.fill()}ctx.globalAlpha=1;
+  snowflakes=snowflakes.filter(s=>s.y<H+10);ctx.fillStyle='rgba(255,255,255,.9)';
+  for(const s of snowflakes){s.x+=s.vx;s.y+=s.vy;ctx.beginPath();ctx.arc(s.x,s.y,s.r,0,7);ctx.fill()}
+  if(performance.now()<ultBannerUntil){ctx.save();ctx.translate((Math.random()-.5)*shake,(Math.random()-.5)*shake);shake*=.92;
+    ctx.font='900 34px system-ui';const bw=ctx.measureText(ultBanner).width;if(bw>W-24)ctx.font='900 '+Math.floor(34*(W-24)/bw)+'px system-ui';ctx.textAlign='center';ctx.fillStyle='#ffd166';ctx.strokeStyle='#123a66';ctx.lineWidth=6;
+    ctx.strokeText(ultBanner,W/2,86);ctx.fillText(ultBanner,W/2,86);ctx.restore();ctx.textAlign='left'}
+}
+let lastT=0,acc=0,slowUntil=0;function loop(t){const scale=performance.now()<slowUntil?.32:1;
+  if(lastT){acc+=Math.min(t-lastT,100)*scale;while(acc>=13.4){step();acc-=13.4}}lastT=t;draw()}
 // input: drag to aim
 function pos(e){const r=cv.getBoundingClientRect();const t=e.touches?e.touches[0]:e;return{x:(t.clientX-r.left)*W/r.width,y:(t.clientY-r.top)*H/r.height}}
 let dragStart=null;
@@ -159,12 +254,32 @@ cv.addEventListener('pointermove',e=>{if(!dragStart)return;const p=pos(e);const 
   const angle=Math.atan2(-dx,Math.max(40,Math.abs(dy)+60))*-1;
   aim={angle:Math.max(-.35,Math.min(.35,Math.atan2(p.x-(HOUSE.x+ +$('startX').value),640-p.y))),power:Math.max(5,Math.min(9.6,5+drag/55))};
 });
-cv.addEventListener('pointerup',e=>{if(!dragStart)return;dragStart=null;if(aim){throwStone('player',aim.angle,aim.power);msg('Stone away — hold Sweep to stretch it!')}aim=null});
-$('throw').onclick=()=>{if(gameOver){scores={player:0,opp:0};endNum=1;gameOver=false;$('throw').textContent='Throw stone';resetEnd();return}
-  if(turn==='player'&&!moving)throwStone('player',-0.045*(+$('curl').value/25||0),8.0)};
+cv.addEventListener('pointerup',e=>{if(!dragStart)return;const p=pos(e),drag=Math.hypot(p.x-dragStart.x,p.y-dragStart.y);dragStart=null;
+  if(aim&&drag>=24){throwStone('player',aim.angle,aim.power);msg('Stone away — hold Sweep to stretch it!')}
+  else if(aim)msg('Drag farther down, then release to throw.');aim=null});
+$('throw').onclick=()=>{if(gameOver){scores={player:0,opp:0};endNum=1;gameOver=false;hammer='opp';energy=0;sweepCharge=0;comboHits=0;takeouts={player:0,opp:0};flameNext={player:false,opp:false};buffs={power:1,energyGain:1,sweep:1};$('energyFill').style.width='0%';$('energyLabel').textContent='⚡ Energy 0%';$('throw').textContent='Throw stone';resetEnd();return}
+  if(turn==='player'&&!moving)throwStone('player',-0.014*(+$('curl').value/12||0),7.55)};
 const sw=$('sweep');
 sw.addEventListener('pointerdown',e=>{e.preventDefault();sweeping=true});
 ['pointerup','pointerleave','pointercancel'].forEach(ev=>sw.addEventListener(ev,()=>sweeping=false));
 $('curl').oninput=e=>$('curlVal').textContent=e.target.value;
+// keyboard play: arrows set curl, Space throws, hold S to sweep
+addEventListener('keydown',e=>{if(e.code==='Space'){e.preventDefault();$('throw').click()}if(e.key==='s'||e.key==='S')sweeping=true;
+  if(e.key==='ArrowLeft'||e.key==='ArrowRight'){const c=$('curl');c.value=Math.max(-100,Math.min(100,+c.value+(e.key==='ArrowRight'?5:-5)));$('curlVal').textContent=c.value}});
+addEventListener('keyup',e=>{if(e.key==='s'||e.key==='S')sweeping=false});
+// screenshot/demo state: ?shot=play shows a live end with both teams and a brush trail
+const shotMode=new URLSearchParams(location.search).get('shot');
+if(shotMode){
+  scores={player:2,opp:1};thrownInEnd=5;hammer='player';
+  stones=[{x:225,y:140,vx:0,vy:0,who:'player',spin:.2,live:true},{x:268,y:172,vx:0,vy:0,who:'opp',spin:-.2,live:true},
+          {x:205,y:205,vx:0,vy:0,who:'opp',spin:0,live:true},{x:252,y:300,vx:0,vy:-2,who:'player',spin:.25,live:true}];
+  brushTrail=Array.from({length:26},(_,i)=>({x:252+Math.sin(i/5)*7,y:322+i*11}));
+  stones[3].glow=true;energy=100;$('energyFill').style.width='100%';$('energyFill').className='full';
+  $('energyLabel').textContent='⚡ ULTIMATE READY — next throw unleashes the Ice Dragon!';
+  if(shotMode==='ult'){triggerUlt('blizzard','player',240,150);msg('❄️ Blizzard! Two takeouts unleash the storm.')}
+  else if(shotMode==='cards'){energy=65;$('energyFill').style.width='65%';$('energyFill').className='';
+    $('energyLabel').textContent='⚡ Energy 65%';draftCards(()=>{});msg('🃏 End 1 done — pick a card for End 2!')}
+  else msg('Sweep trail on the ice — closest to the button scores. Ultimates charged!');
+}
 hud();requestAnimationFrame(loop);
 </script></body></html>
