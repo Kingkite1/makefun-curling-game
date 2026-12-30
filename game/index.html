@@ -38,12 +38,12 @@ canvas{grid-row:1/7}#energyWrap{margin-top:14px}#msg{text-align:left;font-size:1
 <div id="cards" style="display:none;gap:8px;margin-top:8px"></div>
 <div id="msg">Drag on the ice to aim — pull back for power, release to throw.</div>
 <div id="controls">
-<div><label>Curl (spin) <span id="curlVal">12</span></label><input id="curl" type="range" min="-100" max="100" value="12"></div>
-<div><label>Start position</label><input id="startX" type="range" min="-70" max="70" value="0"></div>
-<button id="throw">Throw stone</button>
-<button id="sweep" disabled>🧹 Sweep! (hold)</button>
+<div><label for="curl">Curl (spin) <span id="curlVal">12</span></label><input id="curl" type="range" min="-100" max="100" value="12" aria-label="Curl spin amount"></div>
+<div><label for="startX">Start position</label><input id="startX" type="range" min="-70" max="70" value="0" aria-label="Stone start position"></div>
+<button id="throw" title="Throw with draw weight (or drag on the ice; Space works too)">Throw stone</button>
+<button id="sweep" disabled title="Hold while your stone slides to stretch it farther (or hold S)">🧹 Sweep! (hold)</button>
 </div>
-<div id="help"><b>Goal:</b> closest stone to the center scores. Drag down on the ice &amp; release to throw (dashed line = predicted path). Hold <b>Sweep</b> while it slides to stretch it farther.<br><b>Ultimates ⚡:</b> 🐉 bullseye · ❄️ 2 takeouts · 🌌 sweep-charge full · 🔥 score while trailing. Fill energy for a glowing dragon stone!<br><b>Fusion:</b> 🃏 pick a card between ends · 🎵 sweep on the beat = double charge · ✨ rifts speed up, 🧊 slush slows down. Rival can trigger ultimates too!</div>
+<div id="help"><b>Goal:</b> closest stone to the center scores. Drag down on the ice &amp; release to throw (dashed line = predicted path). Hold <b>Sweep</b> while it slides to stretch it farther. Keyboard: ←/→ adjust curl, <b>Space</b> throws, hold <b>S</b> to sweep.<br><b>Ultimates ⚡:</b> 🐉 bullseye · ❄️ 2 takeouts · 🌌 sweep-charge full · 🔥 score while trailing. Fill energy for a glowing dragon stone!<br><b>Fusion:</b> 🃏 pick a card between ends · 🎵 sweep on the beat = double charge · ✨ rifts speed up, 🧊 slush slows down. Rival can trigger ultimates too!</div>
 </div>
 <script>
 const cv=document.getElementById('c'),ctx=cv.getContext('2d');
